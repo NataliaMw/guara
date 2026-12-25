@@ -2,7 +2,9 @@
 
 A balsa raft leaves the Guayas. There is no rudder. There are seven hardwood boards, the guaras, that you push down between the logs or pull up, and one rope on the sail.
 
-I grew up in Guayaquil next to water that is never blue, so this river is brown.
+The Guayas carries silt, so the river here is brown.
+
+**Play it:** https://nataliamw.github.io/guara/
 
 ![A board held down, seen with the river cut open: the blade goes down into brown water](docs/section.png)
 
