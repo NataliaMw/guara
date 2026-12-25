@@ -1,0 +1,15 @@
+export const TUNING = {
+  sailArea: 0.043,
+  mastX: -1.48,
+  pressureShift: 1.55,
+  abackLever: -2.5,
+  yardSwing: 1.6,
+  hullGrip: 0.21,
+  hullDrag: 0.085,
+  hullSkin: 0.03,
+  boardGrip: 0.63,
+  boardDrag: 0.005,
+  stillGrip: 0.25,
+  yawDrag: 1.22,
+  inertia: 2.7,
+}
