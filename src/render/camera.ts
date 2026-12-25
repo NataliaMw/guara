@@ -65,3 +65,34 @@ export const createCamera = (view: Viewport, pose: CameraPose): Camera => {
   }
   return { eye, target, viewProj, project, onPlane }
 }
+
+export const departurePose = (view: Viewport, raft: Vec3, yaw: number): CameraPose => ({
+  focus: [raft[0], 4.2, raft[2]],
+  yaw: yaw + (isTall(view) ? 0.87 : 0.66),
+  elevation: (6.5 * Math.PI) / 180,
+  distance: isTall(view) ? 44 : 33,
+  shift: 0,
+})
+
+export const boardPose = (view: Viewport, board: Vec3, yaw: number): CameraPose => ({
+  focus: [board[0], 0.55, board[2]],
+  yaw,
+  elevation: (8 * Math.PI) / 180,
+  distance: isTall(view) ? 15 : 10,
+  shift: 0,
+})
+
+export const mixPose = (from: CameraPose, to: CameraPose, t: number): CameraPose => {
+  if (t <= 0) return from
+  if (t >= 1) return to
+  const k = t * t * (3 - 2 * t)
+  const turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw))
+  const along = (a: number, b: number) => a + (b - a) * k
+  return {
+    focus: [along(from.focus[0], to.focus[0]), along(from.focus[1], to.focus[1]), along(from.focus[2], to.focus[2])],
+    yaw: from.yaw + turn * k,
+    elevation: along(from.elevation, to.elevation),
+    distance: along(from.distance, to.distance),
+    shift: along(from.shift, to.shift),
+  }
+}

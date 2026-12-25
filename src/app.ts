@@ -9,15 +9,15 @@ import { createClumps, driftClumps, surveyClumps } from './sim/drift.ts'
 import { lookAhead, steerToward } from './sim/helm.ts'
 import { add, scale, clamp, degrees, wrapAngle, lerp } from './sim/vec.ts'
 import type { Vec } from './sim/vec.ts'
-import { createCamera, loadingPose, sailingPose } from './render/camera.ts'
+import { boardPose, createCamera, departurePose, loadingPose, mixPose, sailingPose } from './render/camera.ts'
 import type { Camera, CameraPose } from './render/camera.ts'
-import { DECK, boardTarget, inside, sheetHandle, slotLocal, yardFromHandle } from './render/shape.ts'
+import { DECK, boardTarget, inside, sheetHandle, slotLocal, submerged, yardFromHandle } from './render/shape.ts'
 import { placed, transform, norm3 } from './render/math.ts'
 import type { Mat4, Vec3 } from './render/math.ts'
 import { createScene } from './render/scene.ts'
 import { createFlat } from './render/flat.ts'
 import { drawChart, spokenTime } from './render/chart.ts'
-import type { Frame } from './render/frame.ts'
+import type { Close, Frame } from './render/frame.ts'
 import { createSound } from './audio/sound.ts'
 import { createHands } from './input/hands.ts'
 import type { Lever } from './input/hands.ts'
@@ -93,6 +93,15 @@ export const start = (): void => {
   let lastYawRate = 0
   let strain = 0
   let announced = { groundings: 0, handsOff: false }
+  let touched = false
+  let departing = -1
+  let closeness = 0
+  let closeIndex = 0
+  let heldFor = 0
+  let linger = 0
+  let listing = 0
+  let mudSide = 1
+  let mudWait = 0
   let moored: { voyage: Sailing; list: { at: Vec; turn: number }[] } | null = null
 
   const hands = createHands(document.querySelector<HTMLElement>('#hands')!, (active) => {
@@ -153,6 +162,10 @@ export const start = (): void => {
     voyage = createSailing(index, date, next === 'sail' && index > 0 ? cargo : [])
     targets = [...voyage.raft.depths]
     wetTops = BOARDS.map((_, i) => (i === 0 ? 1.05 : 0))
+    departing = next === 'sail' && index === 0 && !stillness.matches && renderer.name !== 'canvas 2d' ? 0 : -1
+    closeness = 0
+    heldFor = 0
+    linger = 0
     released = BOARDS.map(() => -10)
     yaw = voyage.raft.heading
     pose = null
@@ -169,8 +182,8 @@ export const start = (): void => {
     renderer.reset()
     chart.hidden = true
     water.hidden = false
-    line.hidden = next !== 'load'
-    line.textContent = 'Stow the cargo, then haul the sheet to push off.'
+    line.hidden = next !== 'load' && departing < 0
+    line.textContent = next === 'load' ? 'Stow the cargo, then haul the sheet to push off.' : 'Guayaquil, under Cerro Santa Ana'
     hands.show(next === 'load' ? cargoLevers() : sailLevers())
   }
 
@@ -250,7 +263,8 @@ export const start = (): void => {
     const { raft } = voyage
     const calm = stillness.matches
     const heave = calm ? 0 : Math.sin(clock * 1.35) * 0.018 + Math.sin(clock * 2.1) * 0.008
-    const roll = calm ? 0 : Math.sin(clock * 1.1) * 0.007 + voyage.sail.force.y * 0.02
+    listing += ((voyage.aground > 0 ? mudSide * 0.065 : 0) - listing) * (1 - Math.exp(-dt * 3))
+    const roll = listing + (calm ? 0 : Math.sin(clock * 1.1) * 0.007 + voyage.sail.force.y * 0.02)
     const pitch = calm ? 0 : Math.sin(clock * 0.83 + 1) * 0.004
     raftModel = placed([raft.pos.x, heave, -raft.pos.y], raft.heading, pitch, roll)
     const lag = wrapAngle(raft.heading - yaw)
@@ -266,8 +280,58 @@ export const start = (): void => {
     const focus: Vec3 = [raft.pos.x + aside.x * lean, 0, -(raft.pos.y + aside.y * lean)]
     const wanted = mode === 'load' ? loadingPose(view, focus, yaw) : sailingPose(view, focus, yaw + sway)
     pose = pose ? relax(pose, wanted, dt) : wanted
-    camera = createCamera(view, pose)
+    let shown = pose
+    if (departing >= 0) {
+      departing += dt
+      shown = mixPose(departurePose(view, [raft.pos.x, 0, -raft.pos.y], raft.heading), pose, (departing - 1.4) / 2.4)
+      if (departing >= 3.8) {
+        departing = -1
+        line.hidden = true
+      }
+    }
+    camera = createCamera(view, closeUp(shown, dt))
   }
+
+  const heldBoard = (): number => {
+    if (mode !== 'sail') return -1
+    if (grip?.kind === 'board') return grip.index
+    const lever = hands.focused()
+    return keyHeld && lever >= 0 && lever < BOARDS.length ? lever : -1
+  }
+
+  const closeUp = (from: CameraPose, dt: number): CameraPose => {
+    const index = heldBoard()
+    heldFor = index >= 0 ? heldFor + dt : 0
+    if (heldFor > 0.4 && departing < 0) {
+      closeIndex = index
+      linger = 0.25
+    } else linger -= dt
+    const wanted = linger > 0 && mode === 'sail' ? 1 : 0
+    closeness = stillness.matches ? wanted : clamp(closeness + (wanted ? dt / 0.7 : -dt / 0.4), 0, 1)
+    if (closeness === 0) return from
+    return mixPose(from, boardPose(view, boardFoot(closeIndex), closeYaw()), closeness)
+  }
+
+  const boardFoot = (index: number): Vec3 => transform(raftModel, [BOARDS[index].x, DECK, -BOARDS[index].y])
+
+  const closeYaw = (): number => {
+    const side = BOARDS[closeIndex].y || (Math.sin(voyage.raft.heading + Math.PI / 2) < 0 ? 1 : -1)
+    return voyage.raft.heading - Math.sign(side) * (Math.PI / 2 - 0.34)
+  }
+
+  const closeFrame = (): Close | null => {
+    if (closeness < 0.02) return null
+    const dx = camera.target[0] - camera.eye[0]
+    const dz = camera.target[2] - camera.eye[2]
+    const length = Math.hypot(dx, dz) || 1
+    const nx = dx / length
+    const nz = dz / length
+    const foot = boardFoot(closeIndex)
+    const eased = closeness * closeness * (3 - 2 * closeness)
+    return { index: closeIndex, amount: eased, cut: [nx, nz, foot[0] * nx + foot[2] * nz - 0.4 - (1 - eased) * 16] }
+  }
+
+  const beckoning = () => mode === 'sail' && voyage.index === 0 && !touched && departing < 0 && !stillness.matches
 
   const moveBoards = (dt: number) => {
     voyage.raft.depths = voyage.raft.depths.map((depth, i) => depth + clamp(targets[i] - depth, -RISE_RATE * dt, SINK_RATE * dt))
@@ -277,12 +341,12 @@ export const start = (): void => {
     voyage.raft.depths.map((depth, i) => {
       const since = clock - released[i]
       const pop = since < 1 ? Math.sin(since * 16) * Math.exp(-since * 6) * -0.07 : 0
-      const bob = i === 0 && voyage.index === 0 && targets[0] === 0 && clock > 1 && clock < 2.2 && !stillness.matches
-      return depth + pop - (bob ? Math.sin(((clock - 1) / 1.2) * Math.PI * 2) * 0.12 : 0)
+      const bob = i === 0 && beckoning() ? Math.max(0, Math.sin(clock * 3.2)) * 0.3 : 0
+      return depth + pop + bob
     })
 
   const soak = (dt: number, depths: number[]) => {
-    wetTops = wetTops.map((top, i) => Math.max(top - dt * 0.035, 0.3 + 1.5 * depths[i] + 0.04))
+    wetTops = wetTops.map((top, i) => Math.max(top - dt * 0.035, submerged(depths[i]) + 0.04))
   }
 
   const stampsFor = (loads: number[]): number[] => {
@@ -308,6 +372,20 @@ export const start = (): void => {
       stamp(board.x - 0.8, -board.y + swirl * 0.45, 0.8 + loads[i], Math.min(0.2, loads[i] * 0.3), 0, 1)
       stamp(board.x - 1.1, -board.y - swirl * 0.55, 0.55, Math.min(0.13, loads[i] * 0.2), 1, 0)
     })
+    return out
+  }
+
+  const mudStamps = (): number[] => {
+    if (voyage.aground === 0 || voyage.arrived) return []
+    const out: number[] = []
+    const reach = (side: number) => voyage.river.distanceToBank(add(voyage.raft.pos, scale({ x: -Math.sin(voyage.raft.heading), y: Math.cos(voyage.raft.heading) }, side * 3)))
+    mudSide = reach(1) > reach(-1) ? -1 : 1
+    for (let i = 0; i < 5; i++) {
+      const p = transform(raftModel, [-4.5 + Math.random() * 8.5, 0, mudSide * (2.8 + Math.random() * 1.6)])
+      out.push(p[0] - flowDrift.x, p[2] - flowDrift.y, 1.6 + Math.random() * 2.2, 0.5, 0, 1)
+      const churn = transform(raftModel, [-6.4 + Math.random() * 5, 0, -mudSide * (2.7 + Math.random() * 2.4)])
+      out.push(churn[0] - flowDrift.x, churn[2] - flowDrift.y, 1.4 + Math.random() * 2.6, 0.34, 1, 0)
+    }
     return out
   }
 
@@ -368,7 +446,9 @@ export const start = (): void => {
     const loads = BOARDS.map((_, i) => (mode === 'sail' ? boardLoad(raft, surroundings, i) : 0))
     soak(dt, depths)
     stampWait -= dt
-    const stamps = mode === 'sail' && stampWait <= 0 ? stampsFor(loads) : []
+    const first = !touched || grip?.kind === 'board'
+    const stamps = mode === 'sail' && stampWait <= 0 ? [...stampsFor(voyage.index === 0 && first ? loads.map((l) => Math.min(1, l * 2)) : loads), ...(mudWait-- <= 0 ? mudStamps() : [])] : []
+    if (mudWait < 0) mudWait = 1
     if (stampWait <= 0) stampWait = 0.08
     const { sun, colour } = sunAt(voyage.time)
     const fill = voyage.sail.fill
@@ -385,6 +465,12 @@ export const start = (): void => {
       depths,
       loads,
       wetTops,
+      voyage: voyage.index,
+      velocity: raft.vel,
+      tide: clamp(0.55 + voyage.plan.tide(voyage.time) * 0.8, 0.2, 0.9),
+      beckon: beckoning() ? 0 : null,
+      close: closeFrame(),
+      mudSide,
       highlight: keyboard && mode === 'sail' ? hands.focused() : grip?.kind === 'board' ? grip.index : -1,
       yard: raft.yard,
       fill,
@@ -404,7 +490,7 @@ export const start = (): void => {
       hyacinth: hyacinthData(),
       sun,
       sunColour: colour,
-      poling: voyage.stuckFor > 2.5 && voyage.aground > 0,
+      poling: voyage.aground > 0,
     }
   }
 
@@ -532,7 +618,12 @@ export const start = (): void => {
     return onKnot ? { kind: 'sheet', fromX: x, fromY: y, fromYard: voyage.raft.yard } : null
   }
 
+  const skipDeparture = () => {
+    if (departing >= 0) departing = Math.max(departing, 3.8)
+  }
+
   water.addEventListener('pointerdown', (event) => {
+    skipDeparture()
     keyboard = false
     grip = gripAt(event.clientX, event.clientY)
     if (!grip) return
@@ -546,7 +637,10 @@ export const start = (): void => {
       water.className = camera && gripAt(x, y) ? 'grab' : ''
       return
     }
-    if (grip.kind === 'board') targets[grip.index] = clamp(grip.fromDepth + (y - grip.fromY) / TRAVEL, 0, 1)
+    if (grip.kind === 'board') {
+      touched = true
+      targets[grip.index] = clamp(grip.fromDepth + (y - grip.fromY) / TRAVEL, 0, 1)
+    }
     if (grip.kind === 'cargo') dragged = localFrom(x, y)
     if (grip.kind === 'sheet') {
       if (mode === 'load') {
@@ -578,7 +672,9 @@ export const start = (): void => {
 
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
+    skipDeparture()
     keyboard = true
+    if (event.key.startsWith('Arrow') && hands.focused() >= 0 && hands.focused() < BOARDS.length) touched = true
     const key = event.key.toLowerCase()
     if (mode === 'chart' && (key === 'enter' || key === ' ')) {
       event.preventDefault()

@@ -21,6 +21,12 @@ export const MAT = {
   redCloth: 14,
   cane: 15,
   wood: 16,
+  slot: 17,
+  thatch: 18,
+  lime: 19,
+  hill: 20,
+  plume: 21,
+  beak: 22,
 } as const
 
 export type Point = { p: Vec3; n: Vec3; u: number; v: number }

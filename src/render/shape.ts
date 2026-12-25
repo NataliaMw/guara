@@ -6,7 +6,7 @@ import { transform } from './math.ts'
 import type { Mat4, Vec3 } from './math.ts'
 
 export const DECK = 0.4
-export const BOARD_LENGTH = 2.55
+export const BOARD_LENGTH = 2.95
 export const MAST_X = -0.85
 export const MAST_HEIGHT = 6.3
 export const YARD_HEIGHT = 5.65
@@ -15,7 +15,7 @@ export const SAIL_HALF = 2.4
 export const braceShown = (yard: number): number => yard * 0.5
 export const boardTurn = (index: number): number => (BOARDS[index].y < 0 ? -0.62 : 0.62)
 
-export const submerged = (depth: number): number => 0.3 + 1.5 * depth
+export const submerged = (depth: number): number => 0.1 + 1.3 * depth
 
 export const boardLocal = (index: number, depth: number, along: number): Vec3 => [
   BOARDS[index].x,

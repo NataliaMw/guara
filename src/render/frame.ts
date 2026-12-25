@@ -6,6 +6,8 @@ import type { Vec } from '../sim/vec.ts'
 import type { Mat4, Vec3 } from './math.ts'
 import type { Sample } from '../sim/voyage.ts'
 
+export type Close = { index: number; amount: number; cut: [number, number, number] }
+
 export type Frame = {
   view: Viewport
   camera: Camera
@@ -39,6 +41,12 @@ export type Frame = {
   sun: Vec3
   sunColour: Vec3
   poling: boolean
+  mudSide: number
+  voyage: number
+  velocity: Vec
+  tide: number
+  beckon: number | null
+  close: Close | null
 }
 
 export type Renderer = {

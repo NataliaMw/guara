@@ -4,6 +4,7 @@ precision highp sampler2DShadow;
 `
 
 const NOISE = `
+uniform sampler2D u_noise;
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
@@ -13,7 +14,7 @@ float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0)), f.x), f.y);
+  return textureLod(u_noise, (i + f + 0.5) / 256.0, 0.0).r;
 }
 float fbm(vec2 p) {
   float v = 0.0;
@@ -27,6 +28,14 @@ float fbm(vec2 p) {
 }
 vec3 hex(int c) {
   return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
+}
+uniform vec4 u_cut;
+bool cutAway(vec3 world) {
+  return u_cut.w > 0.5 && dot(world.xz, u_cut.xy) < u_cut.z;
+}
+vec3 hazed(vec3 colour, vec3 world, vec3 eye) {
+  float far = smoothstep(55.0, 190.0, length(world - eye));
+  return mix(colour, hex(0xc9b593), far * 0.92);
 }
 `
 
@@ -113,7 +122,51 @@ uniform float u_wetTop;
 uniform float u_highlight;
 uniform vec3 u_splash[7];
 uniform vec3 u_mast[4];
+uniform float u_cutBelow;
+uniform vec4 u_see[7];
+uniform float u_seeRadius;
+uniform vec3 u_clear;
+uniform float u_clearing;
+uniform float u_tide;
+uniform float u_nearFade;
+uniform float u_under;
+uniform vec3 u_raftAt;
 out vec4 outColor;
+
+vec3 sawnEnd(vec3 ray) {
+  float t = (u_cut.z - dot(u_eye.xz, u_cut.xy)) / dot(ray.xz, u_cut.xy);
+  vec3 p = u_eye + ray * t;
+  vec2 r = p.xz - u_raftAt.xy;
+  float across = r.x * sin(u_raftAt.z) + r.y * cos(u_raftAt.z);
+  float off = mod(across + 0.307, 0.614) - 0.307;
+  float radius = length(vec2(off, p.y - 0.06)) + (noise(vec2(across * 9.0, p.y * 9.0)) - 0.5) * 0.04;
+  float ring = sin(radius * 120.0) * 0.5 + 0.5;
+  vec3 wood = mix(hex(0xD9C9A3), hex(0x9c8456), ring * 0.55);
+  wood = mix(wood, hex(0x5E4630), smoothstep(0.26, 0.33, radius));
+  wood *= 1.0 - smoothstep(0.55, 0.9, noise(vec2(atan(p.y - 0.06, off) * 7.0, radius * 4.0))) * 0.35;
+  return wood * mix(0.55, 1.0, smoothstep(-0.2, 0.3, p.y));
+}
+
+float boardsBehind(vec2 p) {
+  float found = 0.0;
+  for (int i = 0; i < 7; i++) {
+    vec2 a = u_see[i].xy;
+    vec2 ab = u_see[i].zw - a;
+    float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1.0), 0.0, 1.0);
+    found = max(found, 1.0 - smoothstep(u_seeRadius * 0.55, u_seeRadius, length(p - a - ab * t)));
+  }
+  return found;
+}
+
+bool overRaft(vec3 world) {
+  if (u_clearing < 0.5) return false;
+  vec3 toRaft = u_clear - u_eye;
+  float t = dot(world - u_eye, toRaft) / dot(toRaft, toRaft);
+  if (t > 1.04) return false;
+  float gap = length(world - u_eye - toRaft * t);
+  float open = 1.0 - smoothstep(4.2, 6.6, gap);
+  return open * 0.93 > hash(gl_FragCoord.xy);
+}
 
 float leafShape(vec2 uv, float fullness) {
   float width = pow(max(sin(3.14159 * clamp(uv.y, 0.0, 1.0)), 0.0), fullness) * 0.5;
@@ -143,6 +196,13 @@ void main() {
   float shine = 30.0;
   float through = 0.0;
   int m = v_material;
+  if (v_world.y < u_cutBelow && cutAway(v_world)) discard;
+  if ((m == 5 || m == 6) && (overRaft(v_world) || length(v_world - u_eye) < u_nearFade)) discard;
+  if (u_under > 0.5 && v_world.y > 0.36) discard;
+  if (u_cut.w > 0.5 && (m == 0 || m == 1) && dot(n, view) < -0.05) {
+    outColor = vec4(sawnEnd(-view), 1.0);
+    return;
+  }
 
   if (m == 0 || m == 1) {
     float waterline = 0.13 + (noise(v_world.xz * 3.1) - 0.5) * 0.09;
@@ -193,7 +253,7 @@ void main() {
     float edge = v_local.y - u_wetTop - (noise(vec2(v_local.x * 14.0, 2.0)) - 0.5) * 0.05;
     float wet = 1.0 - smoothstep(-0.008, 0.008, edge);
     colour = mix(colour * 1.55 + vec3(0.05, 0.035, 0.015), colour * 0.62, wet);
-    colour = mix(colour, hex(0xD9C9A3), smoothstep(0.028, 0.004, abs(edge - 0.014)) * 0.8 * step(u_wetTop, 2.25));
+    colour = mix(colour, hex(0xD9C9A3), smoothstep(0.028, 0.004, abs(edge - 0.014)) * 0.8 * step(u_wetTop, 2.6));
     gloss = 0.08 + wet * 0.55;
     shine = 40.0;
     colour = mix(colour, hex(0xB59B63), u_highlight * 0.14);
@@ -231,7 +291,7 @@ void main() {
     vec3 glow = colour * u_sunColor * vec3(1.0, 0.91, 0.7) * pow(behind, 0.7) * (0.74 - thick * 0.36 - (warp - 0.5) * 0.24);
     lit += glow * shade;
     lit *= mix(1.0, 0.8, (1.0 - shade) * step(0.01, behind));
-    outColor = vec4(min(lit, vec3(0.97, 0.94, 0.86)), 1.0);
+    outColor = vec4(min(lit, vec3(0.97, 0.94, 0.86)), 1.0 - boardsBehind(gl_FragCoord.xy) * 0.8);
     return;
   } else if (m == 5 || m == 13) {
     float shape = leafShape(v_uv, m == 5 ? 0.85 : 0.42);
@@ -252,6 +312,9 @@ void main() {
     float ridge = noise(vec2(v_uv.x * 6.0, v_uv.y * 30.0));
     colour = hex(0x6a5540) * (0.7 + ridge * 0.6);
     colour = mix(colour, hex(0x3a2c20), 1.0 - smoothstep(0.02, 0.3, v_world.y));
+    float ragged = (noise(v_world.xz * 6.0) - 0.5) * 0.08;
+    colour = mix(colour, hex(0xC7B7A0), smoothstep(0.07, 0.02, abs(v_world.y - 1.0 - ragged)) * 0.75);
+    colour = mix(colour, colour * 0.42, 1.0 - smoothstep(u_tide - 0.02, u_tide + 0.02, v_world.y + ragged));
   } else if (m == 7) {
     float fold = fbm(v_uv * vec2(4.0, 5.0));
     vec2 thread = abs(fract(v_uv * 16.0) - 0.5);
@@ -274,9 +337,9 @@ void main() {
     if (dot(n, view) < 0.0) n = -n;
   } else if (m == 11) {
     float ripple = noise(v_world.xz * 9.0 - u_time * 3.0);
-    colour = mix(hex(0x8C6A45), hex(0x5E4630), ripple * 0.6);
-    colour = mix(colour, hex(0xC7B7A0), smoothstep(0.55, 0.95, noise(v_world.xz * 6.0 + u_time * 2.0)) * 0.55);
-    gloss = 0.6;
+    colour = mix(hex(0xa4855b), hex(0x5E4630), ripple * 0.8);
+    colour = mix(colour, hex(0xe6d6b4), smoothstep(0.52, 0.85, noise(v_world.xz * 8.0 + u_time * 2.0)) * 0.85);
+    gloss = 0.3;
     shine = 60.0;
   } else if (m == 12) {
     colour = hex(0x8a5434) * (0.8 + fbm(v_uv * 6.0) * 0.45);
@@ -289,19 +352,50 @@ void main() {
   } else if (m == 15) {
     float node = smoothstep(0.04, 0.0, abs(fract(v_uv.x * 1.4) - 0.5));
     colour = hex(0x9c8456) * (0.82 + noise(vec2(v_uv.x * 3.0, v_uv.y * 60.0)) * 0.34) * (1.0 - node * 0.35);
+  } else if (m == 17) {
+    float ripple = noise(v_world.xz * 11.0 - u_time * 2.2);
+    float rim = smoothstep(0.55, 1.0, max(abs(v_uv.x - 0.5), abs(v_uv.y - 0.5)) * 2.0);
+    colour = mix(hex(0x2b1d10), hex(0x6e5036), ripple * 0.55);
+    colour = mix(colour, hex(0xddd0b8), rim * smoothstep(0.35, 0.8, noise(v_world.xz * 7.0 + u_time * 1.6)));
+    gloss = 0.7;
+    shine = 70.0;
+  } else if (m == 18) {
+    float straw = noise(vec2(v_uv.x * 9.0, v_uv.y * 1.6));
+    float course = smoothstep(0.75, 1.0, fract(v_uv.y * 2.2 + noise(vec2(v_uv.x * 2.0, 3.0)) * 0.3));
+    colour = hex(0x9a7a46) * (0.68 + straw * 0.55) * (1.0 - course * 0.3);
+    if (dot(n, view) < 0.0) n = -n;
+  } else if (m == 19) {
+    colour = hex(0xE8DEC6) * (0.84 + fbm(v_local.xy * 2.3 + v_local.z) * 0.22);
+  } else if (m == 20) {
+    float patch1 = fbm(v_uv * 0.42);
+    float canopy = noise(v_uv * 1.9);
+    colour = mix(hex(0x6f7a34), hex(0x34481f), smoothstep(0.35, 0.65, patch1));
+    colour *= 0.72 + canopy * 0.55;
+    colour = mix(colour, hex(0x9c7a50), smoothstep(0.62, 0.75, fbm(v_uv * 0.23 + 8.0)));
+    colour = mix(colour, hex(0x8a7152), 1.0 - smoothstep(0.1, 1.2, v_local.y));
+  } else if (m == 21) {
+    colour = hex(0xf1ead8);
+    if (dot(n, view) < 0.0) n = -n;
+    through = 0.5;
+  } else if (m == 22) {
+    colour = hex(0xC4532F);
   } else {
     float grain = noise(vec2(v_uv.x * 3.0, v_uv.y * 40.0));
     colour = hex(0x8a6c48) * (0.74 + grain * 0.5);
   }
 
   float facing = dot(n, u_sun);
-  float shadow = sunlit(v_world + n * 0.05, 0.0012);
+  float shadow = (m == 5 || m == 13) ? mix(0.35, 1.0, sunlit(v_world + n * 0.3, 0.004)) : sunlit(v_world + n * 0.05, 0.0012);
   vec3 ambient = mix(vec3(0.40, 0.33, 0.25), vec3(0.66, 0.62, 0.56), n.y * 0.5 + 0.5);
   vec3 light = ambient + u_sunColor * max(facing, 0.0) * 0.66 * shadow + u_sunColor * max(-facing, 0.0) * through;
   vec3 half1 = normalize(u_sun + view);
   float spec = pow(max(dot(n, half1), 0.0), shine) * gloss * (0.35 + 0.65 * shadow);
   float sky = pow(1.0 - max(dot(n, view), 0.0), 3.0) * gloss * 0.6;
-  outColor = vec4(colour * light + vec3(0.93, 0.84, 0.66) * spec + hex(0xC7B7A0) * sky, 1.0);
+  outColor = vec4(hazed(colour * light + vec3(0.93, 0.84, 0.66) * spec + hex(0xC7B7A0) * sky, v_world, u_eye), 1.0);
+  if (u_under > 0.5) {
+    float depth = max(-v_world.y, 0.0);
+    outColor = vec4(mix(colour * 1.25, hex(0x8C6A45), 0.18 + smoothstep(0.0, 1.8, depth) * 0.5), 0.94 - smoothstep(0.2, 2.0, depth) * 0.4);
+  }
 }
 `
 
@@ -335,7 +429,7 @@ uniform sampler2D u_field;
 uniform vec4 u_bounds;
 out vec3 v_world;
 void main() {
-  vec2 p = u_centre + a_cell;
+  vec2 p = u_centre + a_cell + sign(a_cell) * pow(max(abs(a_cell) - 40.0, vec2(0.0)), vec2(2.0)) * 0.3;
   float d = texture(u_field, (p - u_bounds.xy) / u_bounds.zw).r;
   float y = d > -0.3 ? smoothstep(-0.3, 3.5, d) * 0.62 - 0.012 : 0.0;
   v_world = vec3(p.x, max(y, 0.0), p.y);
@@ -361,6 +455,7 @@ uniform vec2 u_flowDrift;
 uniform vec3 u_raft;
 uniform float u_speed;
 uniform vec4 u_heaps[7];
+uniform float u_tide;
 out vec4 outColor;
 
 float waveSlope(vec2 p, vec2 dir, float len, float speed, out vec2 slope) {
@@ -380,6 +475,7 @@ vec3 overcast(vec3 ray) {
 }
 
 void main() {
+  if (cutAway(v_world)) discard;
   vec2 p = v_world.xz;
   float depthField = texture(u_field, (p - u_bounds.xy) / u_bounds.zw).r;
   float d = depthField + (noise(p * 1.7) - 0.5) * 0.45;
@@ -403,7 +499,9 @@ void main() {
     float spec = pow(max(dot(n, normalize(u_sun + view)), 0.0), 40.0) * wetness * 0.55;
     vec3 sheen = overcast(reflect(-view, n)) * wetness * wetness * 0.22;
     float edge = smoothstep(0.22, 0.0, d);
-    outColor = vec4(mix(mud * light + sheen + vec3(0.9, 0.8, 0.6) * spec * shadow, hex(0x8C6A45) * 0.95, edge * 0.7), 1.0);
+    float highWater = smoothstep(0.09, 0.02, abs(d - 1.5 + u_tide - (noise(p * 2.6) - 0.5) * 0.5));
+    mud = mix(mud, hex(0xC7B7A0), highWater * 0.5);
+    outColor = vec4(hazed(mix(mud * light + sheen + vec3(0.9, 0.8, 0.6) * spec * shadow, hex(0x8C6A45) * 0.95, edge * 0.7), v_world, u_eye), 1.0);
     return;
   }
 
@@ -415,9 +513,9 @@ void main() {
   float fine = fbm(f * vec2(0.16, 1.25) + warp * 5.0);
   float cloudSilt = fbm(q * 0.045 + 17.0);
   vec3 body = hex(0x8C6A45);
-  body = mix(body, hex(0x74563a), smoothstep(0.5, 0.74, streak));
-  body = mix(body, hex(0x9c7a50), smoothstep(0.52, 0.78, 1.0 - streak) * 0.85);
-  body = mix(body, hex(0xa4855b), smoothstep(0.6, 0.82, fine) * 0.34);
+  body = mix(body, hex(0x74563a), smoothstep(0.5, 0.74, streak) * 0.45);
+  body = mix(body, hex(0x9c7a50), smoothstep(0.52, 0.78, 1.0 - streak) * 0.35);
+  body = mix(body, hex(0xa4855b), smoothstep(0.6, 0.82, fine) * 0.1);
   body = mix(body, hex(0x6e5036), smoothstep(0.56, 0.8, cloudSilt) * 0.6);
 
   float gust = 0.0;
@@ -428,24 +526,23 @@ void main() {
     float dist = length(r) / g.z;
     gust += g.w * max(0.0, 1.0 - dist * dist);
   }
-  gust = clamp(gust * 2.2, 0.0, 1.0);
+  gust = smoothstep(0.03, 0.3, gust + (fbm(p * 0.35 - u_windDrift * 0.28) - 0.5) * 0.22);
 
   vec2 w = normalize(u_wind);
   vec2 wc = vec2(-w.y, w.x);
-  vec2 rp = p - u_windDrift * 0.35;
+  vec2 rp = p - u_windDrift * 0.8;
   vec2 slope = vec2(0.0);
-  vec2 s;
+  vec2 sl;
   float crest = 0.0;
-  crest += waveSlope(rp, w, 2.3, 0.55, s) * 0.3;
-  slope += s * 0.075;
-  crest += waveSlope(rp, normalize(w + wc * 0.45), 1.25, 0.4, s) * 0.3;
-  slope += s * (0.055 + gust * 0.045);
-  crest += waveSlope(rp, normalize(w - wc * 0.6), 0.74, 0.3, s) * 0.25;
-  slope += s * (0.04 + gust * 0.09);
-  crest += waveSlope(rp, normalize(w + wc * 0.15), 0.43, 0.22, s) * 0.2;
-  slope += s * (0.014 + gust * 0.11);
+  crest += waveSlope(rp, w, 2.4, 0.3, sl) * 0.6;
+  slope += sl * 0.06;
   float broken = smoothstep(0.25, 0.7, noise(vec2(dot(rp, w) * 0.9, dot(rp, wc) * 0.32)));
-  slope *= 0.3 + broken * 1.25;
+  float bend = noise(vec2(dot(rp, wc) * 0.7, dot(rp, w) * 0.45)) * 0.9 + noise(vec2(dot(rp, wc) * 2.1, dot(rp, w) * 1.3)) * 0.22;
+  float ripplePhase = (dot(rp, w) + bend) * 6.28318 / 0.6;
+  float ruffle = sin(ripplePhase);
+  float cell = smoothstep(0.38, 0.72, noise(vec2(dot(rp, w) * 1.9, dot(rp, wc) * 1.05)));
+  slope += w * cos(ripplePhase) * gust * cell * 0.15;
+  slope *= 0.55 + broken * 0.6;
   float swell = 0.16;
   slope += (vec2(noise(q * 0.55 + u_time * 0.11), noise(q * 0.55 + 31.0 - u_time * 0.09)) - 0.5) * swell;
 
@@ -490,8 +587,8 @@ void main() {
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
   vec3 ray = reflect(-view, n);
   float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(n, view), 0.0), 4.0);
-  float mirror = clamp(0.16 + fresnel * 1.6 - gust * 0.08, 0.0, 0.7);
-  body *= 1.0 - gust * 0.15;
+  float mirror = clamp(0.16 + fresnel * 1.6 - gust * 0.12, 0.0, 0.7);
+  body = mix(body, hex(0x4d3a28), gust * 0.58);
   body = mix(body, hex(0x5E4630), clamp(heapDark * 0.9 + trail.g * 0.85, 0.0, 0.85));
   body = mix(body, hex(0xb8996c), clamp(trail.r * 0.85, 0.0, 0.7));
 
@@ -499,7 +596,9 @@ void main() {
   vec3 colour = mix(body, sky, mirror);
   float tilt = dot(n.xz, normalize(u_sun.xz));
   colour *= 1.0 + tilt * 0.8;
-  colour = mix(colour, hex(0xC7B7A0), smoothstep(0.45, 0.95, crest) * broken * (0.16 + gust * 0.2));
+  colour = mix(colour, hex(0xC7B7A0), smoothstep(0.3, 0.6, crest) * broken * 0.08);
+  colour = mix(colour, hex(0xd2bd93), smoothstep(0.4, 0.98, ruffle) * gust * cell * 0.75);
+  colour *= 1.0 - smoothstep(0.2, -0.9, ruffle) * gust * cell * 0.2;
   colour += hex(0xC7B7A0) * clamp(heapLight * 0.55, 0.0, 0.4);
   float glint = pow(max(dot(ray, u_sun), 0.0), 90.0);
   colour += vec3(0.95, 0.80, 0.55) * glint * 0.4 * shadow;
@@ -512,7 +611,7 @@ void main() {
   colour *= mix(0.74, 1.0, shadow);
   colour *= 1.0 - smoothstep(0.75, -0.05, hull) * 0.34;
   colour = mix(colour, hex(0xC7B7A0), smoothstep(0.13, 0.02, abs(hull - 0.1 - noise(p * 4.0 + u_time) * 0.14)) * 0.22);
-  outColor = vec4(colour * mix(vec3(1.0), u_sunColor, 0.25), 1.0);
+  outColor = vec4(hazed(colour * mix(vec3(1.0), u_sunColor, 0.25), v_world, u_eye), 1.0);
 }
 `
 
@@ -581,7 +680,56 @@ in vec3 v_world;
 uniform float u_time;
 out vec4 outColor;
 void main() {
-  float broken = 0.55 + 0.45 * noise(v_world.xz * 2.4 + u_time * 0.3);
-  outColor = vec4(hex(0xC7B7A0), v_alpha * broken);
+  float lace = smoothstep(0.42, 0.66, noise(v_world.xz * 4.2 + u_time * 0.25));
+  outColor = vec4(hex(0xddd0b8), v_alpha * lace * (0.4 + 0.6 * noise(v_world.xz * 0.9)));
+}
+`
+
+export const SECTION_VERTEX = `${HEAD}
+layout(location = 0) in vec2 a_corner;
+uniform mat4 u_viewProj;
+uniform vec3 u_origin;
+uniform vec3 u_along;
+out vec2 v_at;
+out vec3 v_world;
+void main() {
+  v_at = vec2(a_corner.x * 14.0, a_corner.y * 7.0 - 6.9);
+  v_world = u_origin + u_along * v_at.x + vec3(0.0, v_at.y, 0.0);
+  gl_Position = u_viewProj * vec4(v_world, 1.0);
+}
+`
+
+export const SECTION_FRAGMENT = `${HEAD}${NOISE}
+in vec2 v_at;
+in vec3 v_world;
+uniform float u_time;
+uniform vec4 u_blade;
+uniform float u_show;
+out vec4 outColor;
+void main() {
+  float surface = sin(v_at.x * 3.1 - u_time * 2.4) * 0.025 + (noise(vec2(v_at.x * 2.3 - u_time, u_time * 0.7)) - 0.5) * 0.07;
+  float depth = surface - v_at.y;
+  if (depth < -0.035) discard;
+  vec3 colour = mix(hex(0xa07c4f), hex(0x5E4630), smoothstep(0.0, 1.1, depth));
+  colour = mix(colour, hex(0x1f150c), smoothstep(0.9, 3.6, depth));
+  float shaft = smoothstep(0.55, 0.9, noise(vec2((v_at.x + depth * 0.45) * 1.7 + sin(u_time * 0.4), u_time * 0.25))) * smoothstep(2.4, 0.0, depth);
+  colour += hex(0xC7B7A0) * shaft * 0.2;
+  float alpha = mix(0.2, 0.9, smoothstep(0.0, 2.0, depth));
+  vec2 from = vec2((v_at.x - u_blade.x) * u_blade.w, -depth - u_blade.y);
+  float trail = max(from.x, 0.0);
+  float spread = 0.28 + trail * 0.42;
+  float body = exp(-pow((from.y - trail * 0.12 - 0.12) / spread, 2.0)) * smoothstep(-0.45, 0.15, from.x) * exp(-trail * 0.34);
+  vec2 roll = vec2(fbm(from * 1.3 - vec2(u_time * 0.9, 0.0)), fbm(from * 1.3 + 7.0 + vec2(0.0, u_time * 0.5))) - 0.5;
+  float puff = smoothstep(0.34, 0.72, fbm((from + roll * 1.6) * 2.1 - vec2(u_time * 1.6, u_time * 0.2)));
+  float silt = clamp(body * puff * (0.25 + u_blade.z * 1.6), 0.0, 1.0);
+  colour = mix(colour, hex(0xd0a96f), silt);
+  alpha = max(alpha, silt * 0.88);
+  float speck = step(0.982, noise(vec2(v_at.x * 14.0 - u_time * 3.0 * u_blade.w, v_at.y * 14.0)));
+  colour += hex(0xC7B7A0) * speck * 0.3 * smoothstep(2.0, 0.2, depth);
+  float line = smoothstep(0.05, 0.0, abs(depth - 0.01));
+  colour = mix(colour, hex(0xf1e6cc), line * (0.55 + 0.45 * noise(vec2(v_at.x * 5.0 - u_time * 2.0, 1.0))));
+  alpha = max(alpha, line * 0.95);
+  float edge = smoothstep(14.0, 11.0, abs(v_at.x));
+  outColor = vec4(colour, alpha * u_show * edge);
 }
 `

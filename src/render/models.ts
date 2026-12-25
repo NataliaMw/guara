@@ -89,8 +89,8 @@ export const raftModel = (): Float32Array => {
 }
 
 const boardOutline = (): [number, number][] => {
-  const half = 0.36
-  const notches = 8
+  const half = 0.45
+  const notches = 10
   const side = (direction: number): [number, number][] => {
     const points: [number, number][] = [[direction * half * 0.72, 0.02], [direction * half * 0.95, 0.16]]
     for (let i = 0; i < notches; i++) {
@@ -147,41 +147,36 @@ export const basketModel = (): Float32Array => {
   return b.build()
 }
 
-export const featherModel = (): Float32Array => {
-  const b = new Builder()
-  b.tube([[0, 0, 0], [0.6, 0.04, 0], [1.2, -0.05, 0]], (t) => 0.016 * (1 - t) + 0.004, 5, MAT.cane)
-  for (let i = 0; i < 26; i++) {
-    const t = i / 26
-    const at: Vec3 = [0.06 + t * 1.05, 0.03 - t * t * 0.08, 0]
-    const width = Math.sin(Math.PI * (t * 0.85 + 0.1)) * 0.22
-    for (const side of [-1, 1]) b.leaf(at, [0.16, -0.02, side * width], [0.13, 0, 0], MAT.feather)
-  }
-  return b.build()
-}
+const CROWNS = [
+  { height: 1.7, spread: 1.95, clumps: 12, rise: 0.4, roots: 7, leaves: 19, lift: 0.6 },
+  { height: 3.1, spread: 0.95, clumps: 9, rise: 1.3, roots: 6, leaves: 21, lift: 0.8 },
+  { height: 2.2, spread: 1.7, clumps: 6, rise: 0.5, roots: 14, leaves: 16, lift: 1.25 },
+]
 
-export const mangroveModel = (seed: number): Float32Array => {
+export const mangroveModel = (seed: number, variant: number): Float32Array => {
   const b = new Builder()
   const random = seededRandom(seed)
-  const crown: Vec3 = [(random() - 0.5) * 0.6, 1.9 + random() * 0.7, (random() - 0.5) * 0.6]
-  b.tube(arc([0, 0.7, 0], [crown[0] * 0.3, 1.4, crown[2] * 0.3], crown, 4), (t) => 0.16 - t * 0.08, 5, MAT.bark, null)
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * 6.28 + random() * 0.6
-    const reach = 0.8 + random() * 1.1
-    const high = 0.6 + random() * 0.8
+  const shape = CROWNS[variant]
+  const crown: Vec3 = [(random() - 0.5) * 0.6, shape.height + random() * 0.3, (random() - 0.5) * 0.6]
+  b.tube(arc([0, 0.7, 0], [crown[0] * 0.3, shape.height * 0.7, crown[2] * 0.3], crown, 4), (t) => 0.17 - t * 0.09, 5, MAT.bark, null)
+  for (let i = 0; i < shape.roots; i++) {
+    const a = (i / shape.roots) * 6.28 + random() * 0.6
+    const reach = 0.6 + random() * (variant === 2 ? 1.5 : 1)
+    const high = 0.6 + random() * shape.lift
     const foot: Vec3 = [Math.cos(a) * reach, -0.3, Math.sin(a) * reach]
     b.tube(arc([0, high, 0], [foot[0] * 0.75, high + 0.35, foot[2] * 0.75], foot, 5), (t) => 0.075 - t * 0.03, 3, MAT.bark, null)
   }
-  for (let clump = 0; clump < 11; clump++) {
+  for (let clump = 0; clump < shape.clumps; clump++) {
     const a = random() * 6.28
-    const r = Math.sqrt(random()) * 1.75
-    const centre = add3(crown, [Math.cos(a) * r, 0.55 - r * r * 0.22 + random() * 0.35, Math.sin(a) * r])
-    if (clump % 3 === 0) b.tube([crown, add3(centre, [0, -0.25, 0])], () => 0.03, 3, MAT.bark, null)
-    for (let leaf = 0; leaf < 19; leaf++) {
+    const r = Math.sqrt(random()) * shape.spread
+    const centre = add3(crown, [Math.cos(a) * r, shape.rise * (1 - r / shape.spread) - 0.1 + random() * 0.35, Math.sin(a) * r])
+    if (clump % 2 === 0) b.tube([crown, add3(centre, [0, -0.25, 0])], () => 0.035, 3, MAT.bark, null)
+    for (let leaf = 0; leaf < shape.leaves; leaf++) {
       const turn = random() * 6.28
-      const spread = Math.sqrt(random()) * 0.62
+      const spread = Math.sqrt(random()) * 0.6
       const base = add3(centre, [Math.cos(turn) * spread, (random() - 0.4) * 0.38 - spread * 0.2, Math.sin(turn) * spread])
       const facing = turn + (random() - 0.5) * 1.5
-      const size = 0.4 + random() * 0.26
+      const size = 0.38 + random() * 0.26
       b.leaf(base, [Math.cos(facing) * size, (random() - 0.55) * 0.22, Math.sin(facing) * size], [-Math.sin(facing) * size * 0.56, (random() - 0.5) * 0.12, Math.cos(facing) * size * 0.56], MAT.leaf)
     }
   }
@@ -240,8 +235,119 @@ export const ringModel = (): Float32Array => {
   return b.build()
 }
 
-export const moundModel = (): Float32Array => {
+export const slotModel = (): Float32Array => {
   const b = new Builder()
-  b.blob([0, 0, 0], [1, 1, 1], 1, 20, 10, MAT.water, 0.06)
+  b.surface(12, 4, (s, t) => {
+    const x = (s - 0.5) * 1.12
+    const z = (t - 0.5) * 0.46 * Math.sqrt(Math.max(0.15, 1 - (x / 0.58) ** 2))
+    return { p: [x, 0, z], n: [0, 1, 0], u: s, v: t }
+  }, MAT.slot)
+  return b.build()
+}
+
+export const swirlModel = (): Float32Array => {
+  const b = new Builder()
+  const oval = circle([0, 0, 0], 1, 'y', 0, Math.PI * 2, 30).map(([x, , z]): Vec3 => [x * 0.68, 0, z * 0.34])
+  b.tube(oval, (t) => 0.045 + Math.sin(t * 25) * 0.02, 6, MAT.water, null)
+  for (const side of [-1, 1]) {
+    b.tube(arc([-0.45, 0, side * 0.16], [-1.1, 0.02, side * 0.3], [-1.85, -0.02, side * 0.72], 12), (t) => 0.085 * (1 - t) + 0.004, 6, MAT.water, null)
+  }
+  return b.build()
+}
+
+export const houseModel = (seed: number): Float32Array => {
+  const b = new Builder()
+  const random = seededRandom(seed)
+  const high = 1.25 + random() * 0.3
+  for (const x of [-1.4, 0, 1.4])
+    for (const z of [-0.95, 0.95]) b.tube([[x, -0.6, z], [x, high, z]], () => 0.09, 6, MAT.bark, MAT.endGrain)
+  const walls = (half: number, depth: number, from: number, to: number) => {
+    for (let i = 0; i <= 18; i++) {
+      const x = -half + (i * half) / 9
+      for (const z of [-depth, depth]) b.tube([[x, from, z], [x, to - random() * 0.05, z]], () => half / 17, 5, MAT.cane)
+    }
+    for (let i = 0; i <= 10; i++) {
+      const z = -depth + (i * depth) / 5
+      for (const x of [-half, half]) b.tube([[x, from, z], [x, to, z]], () => depth / 10, 5, MAT.cane)
+    }
+  }
+  walls(1.5, 1.05, high, high + 1.35)
+  b.tube([[-1.75, high, 1.35], [1.75, high, 1.35]], () => 0.07, 6, MAT.wood, MAT.endGrain)
+  for (const x of [-1.75, -0.6, 0.6, 1.75]) b.tube([[x, high, 1.35], [x, high + 0.55, 1.35]], () => 0.05, 5, MAT.wood)
+  for (const side of [-1, 1])
+    b.surface(18, 8, (s, t) => {
+      const ragged = Math.sin(s * 61) * 0.06 * t
+      return { p: [(s - 0.5) * 3.7, high + 2.45 - t * 1.2 + ragged, side * t * (1.45 + ragged)], n: norm3([0, 1.4, side * 1.2]), u: s * 9, v: t * 3 }
+    }, MAT.thatch)
+  b.tube([[-1.85, high + 2.47, 0], [1.85, high + 2.47, 0]], () => 0.09, 6, MAT.thatch)
+  for (const x of [-0.75, 0.65]) b.blob([x, high + 0.65, 1.1], [0.24, 0.36, 0.03], 0.2, 8, 6, MAT.hardwood)
+  return b.build()
+}
+
+export const chapelModel = (): Float32Array => {
+  const b = new Builder()
+  b.blob([0, 1.1, 0], [1.7, 1.15, 1.05], 0.12, 20, 10, MAT.lime)
+  b.blob([2.1, 1.9, 0], [0.62, 1.9, 0.62], 0.12, 16, 10, MAT.lime)
+  for (const side of [-1, 1])
+    b.surface(10, 4, (s, t) => ({ p: [(s - 0.5) * 3.6, 3.1 - t * 0.95, side * t * 1.3], n: norm3([0, 1.3, side]), u: s * 9, v: t * 3 }), MAT.clay)
+  b.surface(12, 1, (s, t) => {
+    const a = s * Math.PI * 2
+    const r = 0.85 * t
+    return { p: [2.1 + Math.cos(a) * r, 4.6 - t * 0.8, Math.sin(a) * r], n: norm3([Math.cos(a), 1, Math.sin(a)]), u: s * 6, v: t }
+  }, MAT.clay)
+  b.tube([[2.1, 4.5, 0], [2.1, 5.5, 0]], () => 0.06, 5, MAT.wood)
+  b.tube([[2.1, 5.15, -0.32], [2.1, 5.15, 0.32]], () => 0.06, 5, MAT.wood)
+  b.blob([0.2, 0.55, 1.05], [0.32, 0.6, 0.04], 0.3, 8, 6, MAT.hardwood)
+  return b.build()
+}
+
+export const HILL = { radius: 17, height: 13 }
+
+export const hillHeight = (x: number, z: number): number => {
+  const r = Math.hypot(x, z * 1.15) / HILL.radius
+  const shoulder = 0.25 * Math.max(0, 1 - Math.hypot(x + 7, z - 5) / 8)
+  return r >= 1 ? -0.3 : HILL.height * (Math.cos(r * Math.PI) * 0.5 + 0.5 + shoulder) - 0.3
+}
+
+export const hillModel = (): Float32Array => {
+  const b = new Builder()
+  const at = (x: number, z: number): Vec3 => [x, hillHeight(x, z) + Math.sin(x * 1.7) * Math.sin(z * 1.3) * 0.22, z]
+  b.surface(40, 40, (s, t) => {
+    const x = (s - 0.5) * HILL.radius * 2
+    const z = (t - 0.5) * HILL.radius * 2
+    const e = 0.5
+    const n = norm3([at(x - e, z)[1] - at(x + e, z)[1], 2 * e, at(x, z - e)[1] - at(x, z + e)[1]])
+    return { p: at(x, z), n, u: x, v: z }
+  }, MAT.hill)
+  return b.build()
+}
+
+export const dugoutModel = (): Float32Array => {
+  const b = new Builder()
+  const hull = (side: number): Vec3[] => Array.from({ length: 13 }, (_, i) => {
+    const s = i / 12 - 0.5
+    return [s * 3.8, 0.1 + 0.9 * s * s * s * s * 4, side * 0.38 * Math.cos(s * Math.PI)]
+  })
+  for (const side of [-1, 1]) b.tube(hull(side), (t) => 0.05 + Math.sin(t * Math.PI) * 0.09, 7, MAT.wood)
+  b.tube(hull(0).map(([x, y, z]): Vec3 => [x, y - 0.1, z]), (t) => 0.03 + Math.sin(t * Math.PI) * 0.22, 8, MAT.hardwood)
+  b.tube([[-0.9, 0.3, -0.3], [1.1, 0.36, 0.22]], () => 0.035, 5, MAT.wood)
+  b.blob([1.2, 0.37, 0.24], [0.28, 0.03, 0.12], 1, 8, 6, MAT.wood)
+  return b.build()
+}
+
+export const heronModel = (flap: number, flying: boolean): Float32Array => {
+  const b = new Builder()
+  const up = flying ? Math.sin(flap) * 0.55 : 0
+  b.blob([0, 0, 0], [0.42, 0.2, 0.2], 1, 12, 8, MAT.plume)
+  b.tube(arc([0.3, 0.05, 0], [0.72, 0.05, 0], [0.72, flying ? 0.22 : 0.62, 0], 8), () => 0.055, 6, MAT.plume)
+  const head: Vec3 = [0.76, flying ? 0.24 : 0.66, 0]
+  b.blob(head, [0.11, 0.08, 0.08], 1, 8, 6, MAT.plume)
+  b.tube([head, add3(head, [0.36, -0.04, 0])], (t) => 0.03 * (1 - t) + 0.003, 5, MAT.beak)
+  for (const side of [-1, 1]) {
+    const tip: Vec3 = flying ? [-0.35, up, side * 1.25] : [-0.55, -0.02, side * 0.2]
+    b.surface(6, 2, (s, t) => ({ p: [0.22 - t * 0.45 * (1 - s * 0.6) + tip[0] * s, tip[1] * s * s + 0.08, side * 0.14 + (tip[2] - side * 0.14) * s], n: [0, 1, 0], u: s, v: t }), MAT.plume)
+    const leg: Vec3 = flying ? [-1.05, -0.08, side * 0.07] : [0.02, -0.75, side * 0.1]
+    b.tube([[-0.05, -0.12, side * 0.08], leg], () => 0.018, 4, MAT.beak)
+  }
   return b.build()
 }

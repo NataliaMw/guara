@@ -4,11 +4,15 @@ A balsa raft leaves the Guayas. There is no rudder. There are seven hardwood boa
 
 I grew up in Guayaquil next to water that is never blue, so this river is brown.
 
+![A board held down, seen with the river cut open: the blade goes down into brown water](docs/section.png)
+
+![Leaving Guayaquil: stilt houses under Cerro Santa Ana, the raft in the foreground](docs/departure.png)
+
 ![The raft under sail on the brown river, mangroves on both banks](docs/sailing.png)
 
 | Loading at the landing | The chart on a spread sail |
 | --- | --- |
-| ![Choosing where the cargo sits](docs/loading.png) | ![The wake drawn on sail cloth](docs/chart.png) |
+| ![Choosing where the cargo sits](docs/loading.png) | ![The wake painted in achiote on the sail cloth](docs/chart.png) |
 
 ## Run it
 
@@ -25,6 +29,7 @@ open dist/index.html
 | Do | With a pointer or finger | With a keyboard |
 | --- | --- | --- |
 | Sink or raise a board | drag it down or up | `1` to `7`, then arrow down or up |
+| Look under the water | keep holding the board | keep holding the arrow |
 | Swing the sail | drag the wooden toggle on the rope | `S`, then arrow left or right |
 | Stow cargo | drag a bale or basket | `Tab`, then arrows |
 | Push off | pull the rope | `Enter` |
@@ -35,7 +40,9 @@ A board down near the bow turns the raft up into the wind. A board down near the
 
 To go about, sink the bow boards, raise the stern ones and swing the sail across while the raft still has way on.
 
-Three voyages: a bank and a bend; a tide that turns halfway, with cotton and spondylus aboard; and a beat upriver against the wind. The date picks the wind, so everyone gets the same one on the same day, and your best run stays on the water as a faint wake. Hold a course for 30 seconds without touching anything and the chart is marked with a hand.
+Dark ruffled patches on the water are gusts. Their ripples lie across the wind and travel with it, and the red pennant streams the same way.
+
+Three voyages: a bank and a bend; a tide that turns halfway, with cotton and spondylus aboard; and a beat upriver against the wind. The date picks the wind, so everyone gets the same one on the same day, and your best run stays on the water as a faint line of foam. The chart is the sail itself: your course brushed on in achiote red, a knot for every ten seconds. Hold a course for 30 seconds without touching anything and the chart is marked with a hand.
 
 For a set date or voyage: `dist/index.html?date=2026-12-25&voyage=3`.
 
@@ -58,11 +65,13 @@ Invented or tuned for play:
 - The push a swung sail gives near the eye of the wind, which lets the raft go about.
 - Seven boards in these positions, one sheet rope, the drawn sail being braced less than the physics braces it.
 - The rivers, tides, winds, cargo weights, mangroves and landings. No voyage shows a real chart.
+- The scenery. Cerro Santa Ana, stilt houses, dugouts and herons belong to Guayaquil, but the shape of the hill, the chapel on it, the houses and where everything stands are drawn from imagination, for no particular year.
+- The river section under a held board is an illustration. You could not see that far into the Guayas.
 - Poling off the mud happens on its own.
 
 ## Numbers
 
-Frame time was measured in headless Chrome at 1440x900 with the ANGLE Metal renderer on an Apple M3, while the machine had a load average between 50 and 100 from other work. Median was 50 to 90 ms per frame. That is well over the 16.7 ms target, and it has not been measured on an idle machine or in a visible window. When frames stay slow the game lowers its render scale. Phone performance is unmeasured.
+Frame time is well over the 16.7 ms target wherever it has been measured: headless Chrome at 1440x900, ANGLE Metal, Apple M3, on a machine busy with other work (load average above 50). Medians ran from 100 to 150 ms in forced frames, and the old and new renderers alternated within that noise. It has not been measured on an idle machine, in a visible window or on a phone. When frames stay slow the game lowers its render scale.
 
 ## Checks
 
