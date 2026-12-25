@@ -52,7 +52,7 @@ For a set date or voyage: `dist/index.html?date=2026-12-25&voyage=3`.
 
 This is a game informed by history. It is not a reconstruction, and it should not be cited as one.
 
-Taken from historical accounts, as commonly reported in later literature. I have not read the original 18th century or 1953 texts for this project:
+Taken from historical accounts, as commonly reported in later literature. The original 18th century and 1953 texts were not consulted for this project:
 
 - Balsa rafts from this coast were steered with guaras, boards pushed down between the logs, together with the sail.
 - Lowering a board near the bow makes the raft luff, lowering one near the stern makes it bear away, as in Jorge Juan and Antonio de Ulloa's account, published in 1748.
