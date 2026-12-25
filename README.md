@@ -73,7 +73,17 @@ Invented or tuned for play:
 
 ## Numbers
 
-Frame time is well over the 16.7 ms target wherever it has been measured: headless Chrome at 1440x900, ANGLE Metal, Apple M3, on a machine busy with other work (load average above 50). Medians ran from 100 to 150 ms in forced frames, and the old and new renderers alternated within that noise. It has not been measured on an idle machine, in a visible window or on a phone. When frames stay slow the game lowers its render scale.
+Measured in headless Chrome, ANGLE Metal, Apple M3, 1408x840 at device scale factor 2, old and new builds taking turns, on a machine that was busy the whole time (load average 45 to 80). Median time between animation frames, three rounds each:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| Opening shot | 33 to 67 ms | 17 to 33 ms |
+| Sailing | 33 to 50 ms | 33 to 50 ms |
+| Close board camera | 50 ms | 33 to 50 ms |
+
+The 16.7 ms target is not met under that load, and it has not been measured on an idle machine, in a visible window or on a phone. Forced frames, which wait for the GPU, had medians of 81 to 134 ms before and 60 to 82 ms after. The opening and board cameras now draw about 0.4 million triangles instead of 1.1 million: mangroves outside the view are skipped and distant ones have fewer, larger leaves.
+
+The picture is traded for speed. The game starts near one canvas pixel per CSS pixel, drops as low as 0.72 within about a second of slow frames, and sharpens again after they stay smooth. Sailing and the opening shot run on elapsed time, so a slow frame does not slow them down.
 
 ## Checks
 

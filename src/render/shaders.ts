@@ -46,12 +46,13 @@ float sunlit(vec3 world, float bias) {
   vec4 q = u_light * vec4(world, 1.0);
   vec3 c = q.xyz / q.w * 0.5 + 0.5;
   if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0) return 1.0;
+  vec2 step = 0.95 / vec2(textureSize(u_shadow, 0));
   float total = 0.0;
-  vec2 texel = 1.0 / vec2(textureSize(u_shadow, 0));
-  for (int x = -1; x <= 1; x++)
-    for (int y = -1; y <= 1; y++)
-      total += texture(u_shadow, vec3(c.xy + vec2(x, y) * texel * 1.3, c.z - bias));
-  return total / 9.0;
+  total += texture(u_shadow, vec3(c.xy + vec2(-step.x, -step.y), c.z - bias));
+  total += texture(u_shadow, vec3(c.xy + vec2(step.x, -step.y), c.z - bias));
+  total += texture(u_shadow, vec3(c.xy + vec2(-step.x, step.y), c.z - bias));
+  total += texture(u_shadow, vec3(c.xy + vec2(step.x, step.y), c.z - bias));
+  return total * 0.25;
 }
 `
 
@@ -85,6 +86,48 @@ void place(out vec3 world, out vec3 normal) {
 }
 `
 
+const COVER = `
+uniform vec3 u_clear;
+uniform float u_clearing;
+uniform float u_nearFade;
+bool overRaft(vec3 world, vec3 eye) {
+  if (u_clearing < 0.5) return false;
+  vec3 toRaft = u_clear - eye;
+  float t = dot(world - eye, toRaft) / dot(toRaft, toRaft);
+  if (t > 1.04) return false;
+  float gap = length(world - eye - toRaft * t);
+  float open = 1.0 - smoothstep(4.2, 6.6, gap);
+  return open * 0.93 > hash(gl_FragCoord.xy);
+}
+bool crowding(vec3 world, vec3 eye) {
+  return overRaft(world, eye) || length(world - eye) < u_nearFade;
+}
+`
+
+const BARK = `
+uniform float u_tide;
+vec3 bark(vec2 uv, vec3 world) {
+  float ridge = noise(vec2(uv.x * 6.0, uv.y * 30.0));
+  vec3 colour = hex(0x6a5540) * (0.7 + ridge * 0.6);
+  colour = mix(colour, hex(0x3a2c20), 1.0 - smoothstep(0.02, 0.3, world.y));
+  float ragged = (noise(world.xz * 6.0) - 0.5) * 0.08;
+  colour = mix(colour, hex(0xC7B7A0), smoothstep(0.07, 0.02, abs(world.y - 1.0 - ragged)) * 0.75);
+  return mix(colour, colour * 0.42, 1.0 - smoothstep(u_tide - 0.02, u_tide + 0.02, world.y + ragged));
+}
+`
+
+const DAYLIGHT = `
+vec3 daylit(vec3 colour, vec3 n, vec3 view, vec3 sun, vec3 sunColor, float shadow, float gloss, float shine, float through) {
+  float facing = dot(n, sun);
+  vec3 ambient = mix(vec3(0.40, 0.33, 0.25), vec3(0.66, 0.62, 0.56), n.y * 0.5 + 0.5);
+  vec3 light = ambient + sunColor * max(facing, 0.0) * 0.66 * shadow + sunColor * max(-facing, 0.0) * through;
+  vec3 half1 = normalize(sun + view);
+  float spec = pow(max(dot(n, half1), 0.0), shine) * gloss * (0.35 + 0.65 * shadow);
+  float sky = pow(1.0 - max(dot(n, view), 0.0), 3.0) * gloss * 0.6;
+  return colour * light + vec3(0.93, 0.84, 0.66) * spec + hex(0xC7B7A0) * sky;
+}
+`
+
 export const LIT_VERTEX = `${HEAD}${PLACE}
 uniform mat4 u_viewProj;
 out vec3 v_world;
@@ -107,7 +150,7 @@ void main() {
 }
 `
 
-export const LIT_FRAGMENT = `${HEAD}${NOISE}${SHADOW}
+export const LIT_FRAGMENT = `${HEAD}${NOISE}${SHADOW}${COVER}${BARK}${DAYLIGHT}
 in vec3 v_world;
 in vec3 v_normal;
 in vec3 v_local;
@@ -125,10 +168,6 @@ uniform vec3 u_mast[4];
 uniform float u_cutBelow;
 uniform vec4 u_see[7];
 uniform float u_seeRadius;
-uniform vec3 u_clear;
-uniform float u_clearing;
-uniform float u_tide;
-uniform float u_nearFade;
 uniform float u_under;
 uniform vec3 u_raftAt;
 out vec4 outColor;
@@ -158,21 +197,6 @@ float boardsBehind(vec2 p) {
   return found;
 }
 
-bool overRaft(vec3 world) {
-  if (u_clearing < 0.5) return false;
-  vec3 toRaft = u_clear - u_eye;
-  float t = dot(world - u_eye, toRaft) / dot(toRaft, toRaft);
-  if (t > 1.04) return false;
-  float gap = length(world - u_eye - toRaft * t);
-  float open = 1.0 - smoothstep(4.2, 6.6, gap);
-  return open * 0.93 > hash(gl_FragCoord.xy);
-}
-
-float leafShape(vec2 uv, float fullness) {
-  float width = pow(max(sin(3.14159 * clamp(uv.y, 0.0, 1.0)), 0.0), fullness) * 0.5;
-  return width - abs(uv.x - 0.5);
-}
-
 float segmentShade(vec3 origin, vec3 dir, vec3 a, vec3 b) {
   vec3 u = dir;
   vec3 v = b - a;
@@ -197,7 +221,7 @@ void main() {
   float through = 0.0;
   int m = v_material;
   if (v_world.y < u_cutBelow && cutAway(v_world)) discard;
-  if ((m == 5 || m == 6) && (overRaft(v_world) || length(v_world - u_eye) < u_nearFade)) discard;
+  if (m == 6 && crowding(v_world, u_eye)) discard;
   if (u_under > 0.5 && v_world.y > 0.36) discard;
   if (u_cut.w > 0.5 && (m == 0 || m == 1) && dot(n, view) < -0.05) {
     outColor = vec4(sawnEnd(-view), 1.0);
@@ -293,28 +317,8 @@ void main() {
     lit *= mix(1.0, 0.8, (1.0 - shade) * step(0.01, behind));
     outColor = vec4(min(lit, vec3(0.97, 0.94, 0.86)), 1.0 - boardsBehind(gl_FragCoord.xy) * 0.8);
     return;
-  } else if (m == 5 || m == 13) {
-    float shape = leafShape(v_uv, m == 5 ? 0.85 : 0.42);
-    if (shape < 0.0) discard;
-    vec3 base = m == 5 ? hex(0x3F5A2A) : hex(0x6F8F3A);
-    float tone = noise(v_world.xz * 2.3) - 0.5 + (v_seed - 0.5);
-    colour = base * (1.0 + tone * 0.55);
-    if (m == 5) colour = mix(colour, hex(0x6F8F3A), smoothstep(0.62, 0.9, noise(v_world.xz * 0.55 + v_seed * 9.0)) * 0.55);
-    colour *= 0.86 + v_uv.y * 0.24;
-    colour = mix(colour, colour * 1.45, smoothstep(0.045, 0.0, abs(v_uv.x - 0.5)) * 0.7);
-    if (dot(n, view) < 0.0) n = -n;
-    n = normalize(n + vec3(0.0, 0.6, 0.0));
-    gloss = 0.16;
-    shine = 18.0;
-    through = 0.18;
-    if (m == 5) colour *= mix(0.55, 1.08, smoothstep(0.7, 3.4, v_world.y));
   } else if (m == 6) {
-    float ridge = noise(vec2(v_uv.x * 6.0, v_uv.y * 30.0));
-    colour = hex(0x6a5540) * (0.7 + ridge * 0.6);
-    colour = mix(colour, hex(0x3a2c20), 1.0 - smoothstep(0.02, 0.3, v_world.y));
-    float ragged = (noise(v_world.xz * 6.0) - 0.5) * 0.08;
-    colour = mix(colour, hex(0xC7B7A0), smoothstep(0.07, 0.02, abs(v_world.y - 1.0 - ragged)) * 0.75);
-    colour = mix(colour, colour * 0.42, 1.0 - smoothstep(u_tide - 0.02, u_tide + 0.02, v_world.y + ragged));
+    colour = bark(v_uv, v_world);
   } else if (m == 7) {
     float fold = fbm(v_uv * vec2(4.0, 5.0));
     vec2 thread = abs(fract(v_uv * 16.0) - 0.5);
@@ -384,18 +388,48 @@ void main() {
     colour = hex(0x8a6c48) * (0.74 + grain * 0.5);
   }
 
-  float facing = dot(n, u_sun);
-  float shadow = (m == 5 || m == 13) ? mix(0.35, 1.0, sunlit(v_world + n * 0.3, 0.004)) : sunlit(v_world + n * 0.05, 0.0012);
-  vec3 ambient = mix(vec3(0.40, 0.33, 0.25), vec3(0.66, 0.62, 0.56), n.y * 0.5 + 0.5);
-  vec3 light = ambient + u_sunColor * max(facing, 0.0) * 0.66 * shadow + u_sunColor * max(-facing, 0.0) * through;
-  vec3 half1 = normalize(u_sun + view);
-  float spec = pow(max(dot(n, half1), 0.0), shine) * gloss * (0.35 + 0.65 * shadow);
-  float sky = pow(1.0 - max(dot(n, view), 0.0), 3.0) * gloss * 0.6;
-  outColor = vec4(hazed(colour * light + vec3(0.93, 0.84, 0.66) * spec + hex(0xC7B7A0) * sky, v_world, u_eye), 1.0);
+  float shadow = sunlit(v_world + n * 0.05, 0.0012);
+  outColor = vec4(hazed(daylit(colour, n, view, u_sun, u_sunColor, shadow, gloss, shine, through), v_world, u_eye), 1.0);
   if (u_under > 0.5) {
     float depth = max(-v_world.y, 0.0);
     outColor = vec4(mix(colour * 1.25, hex(0x8C6A45), 0.18 + smoothstep(0.0, 1.8, depth) * 0.5), 0.94 - smoothstep(0.2, 2.0, depth) * 0.4);
   }
+}
+`
+
+export const FOLIAGE_FRAGMENT = `${HEAD}${NOISE}${SHADOW}${COVER}${BARK}${DAYLIGHT}
+in vec3 v_world;
+in vec3 v_normal;
+in vec2 v_uv;
+flat in int v_material;
+flat in float v_seed;
+uniform vec3 u_eye;
+uniform vec3 u_sun;
+uniform vec3 u_sunColor;
+out vec4 outColor;
+void main() {
+  if (cutAway(v_world)) discard;
+  bool mangrove = v_material != 13;
+  if (mangrove && crowding(v_world, u_eye)) discard;
+  vec3 view = normalize(u_eye - v_world);
+  vec3 n = normalize(v_normal);
+  if (v_material == 6) {
+    float shade = sunlit(v_world + n * 0.05, 0.0012);
+    outColor = vec4(hazed(daylit(bark(v_uv, v_world), n, view, u_sun, u_sunColor, shade, 0.0, 30.0, 0.0), v_world, u_eye), 1.0);
+    return;
+  }
+  float width = pow(max(sin(3.14159 * clamp(v_uv.y, 0.0, 1.0)), 0.0), mangrove ? 0.85 : 0.42) * 0.5;
+  if (width < abs(v_uv.x - 0.5)) discard;
+  vec3 colour = mangrove ? hex(0x3F5A2A) : hex(0x6F8F3A);
+  colour *= 1.0 + (noise(v_world.xz * 2.3) - 0.5 + (v_seed - 0.5)) * 0.55;
+  if (mangrove) colour = mix(colour, hex(0x6F8F3A), smoothstep(0.62, 0.9, noise(v_world.xz * 0.55 + v_seed * 9.0)) * 0.55);
+  colour *= 0.86 + v_uv.y * 0.24;
+  colour = mix(colour, colour * 1.45, smoothstep(0.045, 0.0, abs(v_uv.x - 0.5)) * 0.7);
+  if (mangrove) colour *= mix(0.55, 1.08, smoothstep(0.7, 3.4, v_world.y));
+  if (dot(n, view) < 0.0) n = -n;
+  n = normalize(n + vec3(0.0, 0.6, 0.0));
+  float shadow = mix(0.35, 1.0, sunlit(v_world + n * 0.3, 0.004));
+  outColor = vec4(hazed(daylit(colour, n, view, u_sun, u_sunColor, shadow, 0.16, 18.0, 0.18), v_world, u_eye), 1.0);
 }
 `
 

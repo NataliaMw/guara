@@ -2,13 +2,13 @@ import { createColourTarget, createDepthTarget, createMesh, createProgram } from
 import type { Mesh, Program } from './gl.ts'
 import * as shaders from './shaders.ts'
 import { Builder, MAT } from './geometry.ts'
-import { HILL, baleModel, basketModel, boardModel, chapelModel, dugoutModel, heronModel, hillHeight, hillModel, houseModel, hyacinthModel, knotModel, landingModel, mangroveModel, raftModel, ringModel, slotModel, swirlModel } from './models.ts'
+import { HILL, baleModel, basketModel, boardModel, chapelModel, dugoutModel, heronModel, hillHeight, hillModel, houseModel, knotModel, landingModel, raftModel, ringModel, slotModel, swirlModel } from './models.ts'
 import { identity, lookAt, multiply, ortho, placed, transform, add3, mul3 } from './math.ts'
 import type { Mat4, Vec3 } from './math.ts'
 import { BOARD_LENGTH, DECK, MAST_HEIGHT, MAST_X, boardLocal, boardTurn, submerged } from './shape.ts'
 import { sailData, ropeData, pennantData } from './rig.ts'
-import { MANGROVE_SEEDS, plantShores } from './shores.ts'
-import type { Plant } from './shores.ts'
+import { plantShores } from './shores.ts'
+import { createFoliage } from './foliage.ts'
 import { creekDistance, placesOf } from './places.ts'
 import type { Places, Spot } from './places.ts'
 import { ghostFoam } from './ghost.ts'
@@ -55,6 +55,7 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
   const copy = createProgram(gl, shaders.COPY_VERTEX, shaders.COPY_FRAGMENT)
   const ribbon = createProgram(gl, shaders.RIBBON_VERTEX, shaders.RIBBON_FRAGMENT)
   const section = createProgram(gl, shaders.SECTION_VERTEX, shaders.SECTION_FRAGMENT)
+  const leaves = createProgram(gl, shaders.LIT_VERTEX, shaders.FOLIAGE_FRAGMENT)
 
   const grain = gl.createTexture()
   gl.activeTexture(gl.TEXTURE3)
@@ -63,7 +64,7 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, Uint8Array.from({ length: 65536 }, (_, i) => valueNoise((i % 256) * 17.13, Math.floor(i / 256) * 31.71) * 255))
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
   gl.activeTexture(gl.TEXTURE0)
-  for (const program of [lit, ground, ribbon, section]) {
+  for (const program of [lit, ground, ribbon, section, leaves]) {
     program.use()
     gl.uniform1i(program.at('u_noise'), 3)
   }
@@ -97,9 +98,8 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
     lead: createMesh(gl, empty),
     pole: createMesh(gl, empty),
   }
-  const mangroves = MANGROVE_SEEDS.map((seed, variant) => createMesh(gl, mangroveModel(seed, variant), true))
+  const foliage = createFoliage(gl)
   const houses = [2, 9, 13].map((seed) => createMesh(gl, houseModel(seed)))
-  const hyacinths = [3, 8].map((seed) => createMesh(gl, hyacinthModel(seed), true))
 
   const gridArray = gl.createVertexArray()
   gl.bindVertexArray(gridArray)
@@ -133,8 +133,6 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
   const field = gl.createTexture()
   let bakedRiver: River | null = null
   let bounds = [0, 0, 1, 1]
-  let plants: Plant[][] = [[], [], []]
-  let plantedAt = { x: Infinity, y: Infinity, yaw: 0, width: 0, reach: 0 }
   let places: Places
   let startled: (number | null)[] = []
   let lightDrawn: Mat4 = identity()
@@ -163,31 +161,12 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     bounds = [minX, top, maxX - minX, maxY - minY]
-    plants = plantShores(river, places)
-    plantedAt = { x: Infinity, y: Infinity, yaw: 0, width: 0, reach: 0 }
+    foliage.plant(plantShores(river, places))
     frames = 0
     bakedRiver = river
   }
 
   const reachFor = (frame: Frame) => (frame.camera.eye[1] < 16 ? 150 : 52)
-
-  const gather = (frame: Frame) => {
-    const [x, , z] = frame.camera.target
-    const { width, height } = frame.view
-    const seen = (p: Plant) => {
-      if (Math.hypot(p.x - x, p.z - z) > reachFor(frame)) return false
-      if (reachFor(frame) > 52) return true
-      const at = frame.camera.project([p.x, 2, p.z])
-      return at.x > -170 && at.x < width + 170 && at.y > -200 && at.y < height + 220
-    }
-    plants.forEach((list, variant) => {
-      const near = list.filter(seen)
-      const data = new Float32Array(near.length * 5)
-      near.forEach((p, i) => data.set([p.x, p.y, p.z, p.size, p.turn], i * 5))
-      mangroves[variant].instances(data)
-    })
-    plantedAt = { x, y: z, yaw: frame.heading, width, reach: reachFor(frame) }
-  }
 
   const clearTrail = () => {
     for (const target of trail) {
@@ -305,7 +284,7 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
 
   const lee = (frame: Frame) => Math.sign(-(-frame.wind.x * Math.sin(frame.heading) + frame.wind.y * Math.cos(frame.heading))) || 1
 
-  const drawAll = (program: Program, frame: Frame, list: Draw[], lightPass: boolean) => {
+  const drawSolids = (program: Program, frame: Frame, list: Draw[], lightPass: boolean) => {
     gl.uniform1f(program.at('u_instanced'), 0)
     gl.uniform1f(program.at('u_time'), frame.time)
     for (const [mesh, model, wetTop = 0, highlight = 0, cutBelow = 1.1] of list) {
@@ -317,12 +296,15 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
       }
       mesh.draw()
     }
-    if (!lightPass) gl.uniform1f(program.at('u_cutBelow'), 100)
-    gl.uniform1f(program.at('u_instanced'), 1)
-    for (const mesh of [...mangroves, ...hyacinths]) mesh.draw()
-    gl.uniform1f(program.at('u_instanced'), 0)
-    gl.uniformMatrix4fv(program.at('u_model'), false, identity())
-    if (lightPass) meshes.sail.draw()
+  }
+
+  const drawShadows = (frame: Frame, list: Draw[]) => {
+    drawSolids(depth, frame, list, true)
+    gl.uniform1f(depth.at('u_instanced'), 1)
+    foliage.drawShadow()
+    gl.uniform1f(depth.at('u_instanced'), 0)
+    gl.uniformMatrix4fv(depth.at('u_model'), false, identity())
+    meshes.sail.draw()
   }
 
   const rig = (frame: Frame) => {
@@ -339,15 +321,6 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
     const foot = transform(frame.raftModel, [0.6 - swing * 1.4, -0.4, frame.mudSide * 4.3])
     b.tube([add3(hand, mul3([hand[0] - foot[0], hand[1] - foot[1], hand[2] - foot[2]], 0.2)), foot], () => 0.06, 7, MAT.wood)
     meshes.pole.update(b.build())
-  }
-
-  const hyacinthInstances = (frame: Frame) => {
-    const count = frame.hyacinth.length / 5
-    hyacinths.forEach((mesh, v) => {
-      const data: number[] = []
-      for (let i = v; i < count; i += 2) data.push(...frame.hyacinth.subarray(i * 5, i * 5 + 5))
-      mesh.instances(new Float32Array(data))
-    })
   }
 
   const paintGhost = (frame: Frame) => {
@@ -422,10 +395,8 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
 
   const render = (frame: Frame) => {
     if (frame.river !== bakedRiver) bake(frame.river, frame.voyage)
-    const [tx, , tz] = frame.camera.target
-    const turned = Math.abs(Math.sin((frame.heading - plantedAt.yaw) / 2)) > 0.03
-    if (turned || frame.view.width !== plantedAt.width || reachFor(frame) !== plantedAt.reach || Math.hypot(tx - plantedAt.x, tz - plantedAt.y) > 2) gather(frame)
-    hyacinthInstances(frame)
+    foliage.follow(frame, reachFor(frame))
+    foliage.drift(frame.hyacinth)
     rig(frame)
     paintTrail(frame)
 
@@ -442,7 +413,7 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
       gl.activeTexture(gl.TEXTURE2)
       gl.bindTexture(gl.TEXTURE_2D, null)
       gl.uniformMatrix4fv(depth.at('u_viewProj'), false, lightDrawn)
-      drawAll(depth, frame, list, true)
+      drawShadows(frame, list)
     }
     const light = lightDrawn
 
@@ -469,8 +440,16 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
       gl.uniform1f(program.at('u_tide'), frame.tide)
     }
 
+    const cover = (program: Program) => {
+      const open = reachFor(frame) <= 52
+      gl.uniform3fv(program.at('u_clear'), transform(frame.raftModel, [0, 1, 0]))
+      gl.uniform1f(program.at('u_clearing'), open ? 1 : 0)
+      gl.uniform1f(program.at('u_nearFade'), open || frame.close ? 0 : 30)
+    }
+
     lit.use()
     common(lit)
+    cover(lit)
     const splash = BOARDS.flatMap((board, i) => {
       const p = transform(frame.raftModel, [board.x, DECK, -board.y])
       return [p[0], p[2], Math.min(1, Math.max(frame.loads[i], frame.depths[i] * 0.62))]
@@ -488,12 +467,14 @@ export const createScene = (canvas: HTMLCanvasElement): Renderer | null => {
       ...device(boardLocal(i, frame.depths[i], BOARD_LENGTH + 0.3)),
     ]))
     gl.uniform1f(lit.at('u_seeRadius'), Math.hypot(...device([0, DECK, 0.45]).map((v, k) => v - device([0, DECK, -0.45])[k])))
-    gl.uniform3fv(lit.at('u_clear'), transform(frame.raftModel, [0, 1, 0]))
-    gl.uniform1f(lit.at('u_clearing'), reachFor(frame) > 52 ? 0 : 1)
-    gl.uniform1f(lit.at('u_nearFade'), reachFor(frame) > 52 ? (frame.close ? 0 : 30) : 0)
     gl.uniform1f(lit.at('u_under'), 0)
     gl.uniform3f(lit.at('u_raftAt'), frame.raft.x, -frame.raft.y, frame.heading)
-    drawAll(lit, frame, list, false)
+    drawSolids(lit, frame, list, false)
+    leaves.use()
+    common(leaves)
+    cover(leaves)
+    gl.uniform1f(leaves.at('u_instanced'), 1)
+    foliage.draw()
 
     ground.use()
     common(ground)

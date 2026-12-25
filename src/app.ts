@@ -7,6 +7,9 @@ import { keepBest, readBest } from './sim/logbook.ts'
 import type { Entry, Store } from './sim/logbook.ts'
 import { createClumps, driftClumps, surveyClumps } from './sim/drift.ts'
 import { lookAhead, steerToward } from './sim/helm.ts'
+import { LONGEST_FRAME, createClock } from './sim/clock.ts'
+import { stepBoards } from './sim/boards.ts'
+import { createGovernor } from './render/governor.ts'
 import { add, scale, clamp, degrees, wrapAngle, lerp } from './sim/vec.ts'
 import type { Vec } from './sim/vec.ts'
 import { boardPose, createCamera, departurePose, loadingPose, mixPose, sailingPose } from './render/camera.ts'
@@ -29,10 +32,7 @@ type Grip =
   | { kind: 'sheet'; fromX: number; fromY: number; fromYard: number }
   | { kind: 'cargo'; index: number }
 
-const SINK_RATE = 1.6
-const RISE_RATE = 2.4
 const TRAVEL = 120
-const SHARPNESS = [1.5, 1.2, 1]
 
 const today = (): string => {
   const now = new Date()
@@ -80,7 +80,8 @@ export const start = (): void => {
   let arrivedAt = -1
   let chartAt = 0
   let chartDone = false
-  let quality = 0
+  const governor = createGovernor()
+  const stepsFor = createClock()
   let lean = 0
   let entry: Entry | null = null
   let ghost: Entry | null = null
@@ -243,7 +244,8 @@ export const start = (): void => {
 
   const resize = () => {
     view = { width: window.innerWidth, height: window.innerHeight }
-    renderer.resize(view, Math.min(window.devicePixelRatio, SHARPNESS[quality]))
+    governor.fit(view.width, view.height, window.devicePixelRatio)
+    renderer.resize(view, governor.scale())
     pose = null
     if (mode === 'chart') paintChart()
   }
@@ -332,10 +334,6 @@ export const start = (): void => {
   }
 
   const beckoning = () => mode === 'sail' && voyage.index === 0 && !touched && departing < 0 && !stillness.matches
-
-  const moveBoards = (dt: number) => {
-    voyage.raft.depths = voyage.raft.depths.map((depth, i) => depth + clamp(targets[i] - depth, -RISE_RATE * dt, SINK_RATE * dt))
-  }
 
   const shownDepths = (): number[] =>
     voyage.raft.depths.map((depth, i) => {
@@ -500,8 +498,7 @@ export const start = (): void => {
       if (!chartDone) paintChart()
       return
     }
-    if (mode === 'sail') moveBoards(dt)
-    else {
+    if (mode !== 'sail') {
       voyage.current = currentAt(voyage, voyage.raft.pos)
       voyage.localWind = voyage.wind.at(clock, voyage.raft.pos)
       voyage.sail = { ...voyage.sail, fill: 0.55 }
@@ -530,6 +527,7 @@ export const start = (): void => {
 
   const sailOn = (seconds: number) => {
     for (let t = 0; t < seconds - STEP / 2 && mode === 'sail'; t += STEP) {
+      stepBoards(voyage.raft, targets, STEP)
       stepSailing(voyage, grip !== null || keyHeld)
       if (voyage.groundings > announced.groundings) {
         announced.groundings = voyage.groundings
@@ -548,32 +546,23 @@ export const start = (): void => {
     }
   }
 
-  let last = performance.now()
-  let slowness = 16
-  let owed = 0
-  const pace = (elapsed: number) => {
-    if (elapsed > 250 || mode === 'chart') return
-    slowness = lerp(slowness, elapsed, 0.03)
-    if (slowness < 24 || quality === SHARPNESS.length - 1) return
-    quality += 1
-    slowness = 16
-    resize()
-  }
+  let last: number | null = null
+  let drawn = 0
 
   const loop = (now: number) => {
-    pace(now - last)
-    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000))
+    const elapsed = last === null || document.hidden ? 0 : now - last
     last = now
+    if (elapsed > 0 && mode !== 'chart' && governor.observe(elapsed)) renderer.resize(view, governor.scale())
+    const dt = drawn++ < 2 ? STEP : Math.min(LONGEST_FRAME, elapsed / 1000)
     if (mode === 'sail') {
-      owed += dt
-      const steps = Math.floor(owed / STEP)
-      owed -= steps * STEP
-      sailOn(steps * STEP)
+      sailOn(stepsFor(dt) * STEP)
       if (arrivedAt >= 0 && clock - arrivedAt > 1.6) showChart()
     }
     tick(dt)
     requestAnimationFrame(loop)
   }
+
+  document.addEventListener('visibilitychange', () => (last = null))
 
   const localFrom = (x: number, y: number): Vec3 => {
     const p = camera.onPlane(x, y, DECK + 0.4)
@@ -724,7 +713,7 @@ export const start = (): void => {
           }
         return points
       },
-      quality: () => SHARPNESS[quality],
+      quality: () => governor.scale(),
       boards: () => BOARDS.map((_, i) => boardTarget(camera, raftModel, i, voyage.raft.depths[i])),
       knot: () => camera.project(knotPosition()),
       helm: (seconds: number) => {

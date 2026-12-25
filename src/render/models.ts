@@ -153,7 +153,11 @@ const CROWNS = [
   { height: 2.2, spread: 1.7, clumps: 6, rise: 0.5, roots: 14, leaves: 16, lift: 1.25 },
 ]
 
-export const mangroveModel = (seed: number, variant: number): Float32Array => {
+export type Detail = { every: number; swell: number; segments: number }
+
+export const FULL_DETAIL: Detail = { every: 1, swell: 1, segments: 5 }
+
+export const mangroveModel = (seed: number, variant: number, detail: Detail = FULL_DETAIL): Float32Array => {
   const b = new Builder()
   const random = seededRandom(seed)
   const shape = CROWNS[variant]
@@ -164,7 +168,7 @@ export const mangroveModel = (seed: number, variant: number): Float32Array => {
     const reach = 0.6 + random() * (variant === 2 ? 1.5 : 1)
     const high = 0.6 + random() * shape.lift
     const foot: Vec3 = [Math.cos(a) * reach, -0.3, Math.sin(a) * reach]
-    b.tube(arc([0, high, 0], [foot[0] * 0.75, high + 0.35, foot[2] * 0.75], foot, 5), (t) => 0.075 - t * 0.03, 3, MAT.bark, null)
+    b.tube(arc([0, high, 0], [foot[0] * 0.75, high + 0.35, foot[2] * 0.75], foot, detail.segments), (t) => 0.075 - t * 0.03, 3, MAT.bark, null)
   }
   for (let clump = 0; clump < shape.clumps; clump++) {
     const a = random() * 6.28
@@ -176,8 +180,11 @@ export const mangroveModel = (seed: number, variant: number): Float32Array => {
       const spread = Math.sqrt(random()) * 0.6
       const base = add3(centre, [Math.cos(turn) * spread, (random() - 0.4) * 0.38 - spread * 0.2, Math.sin(turn) * spread])
       const facing = turn + (random() - 0.5) * 1.5
-      const size = 0.38 + random() * 0.26
-      b.leaf(base, [Math.cos(facing) * size, (random() - 0.55) * 0.22, Math.sin(facing) * size], [-Math.sin(facing) * size * 0.56, (random() - 0.5) * 0.12, Math.cos(facing) * size * 0.56], MAT.leaf)
+      const size = (0.38 + random() * 0.26) * detail.swell
+      const droop = (random() - 0.55) * 0.22 * detail.swell
+      const tilt = (random() - 0.5) * 0.12 * detail.swell
+      if (leaf % detail.every !== 0) continue
+      b.leaf(base, [Math.cos(facing) * size, droop, Math.sin(facing) * size], [-Math.sin(facing) * size * 0.56, tilt, Math.cos(facing) * size * 0.56], MAT.leaf)
     }
   }
   return b.build()
