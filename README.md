@@ -81,7 +81,7 @@ Measured in headless Chrome, ANGLE Metal, Apple M3, 1408x840 at device scale fac
 | Sailing | 33 to 50 ms | 33 to 50 ms |
 | Close board camera | 50 ms | 33 to 50 ms |
 
-The 16.7 ms target is not met under that load, and it has not been measured on an idle machine, in a visible window or on a phone. Forced frames, which wait for the GPU, had medians of 81 to 134 ms before and 60 to 82 ms after. The opening and board cameras now draw about 0.4 million triangles instead of 1.1 million: mangroves outside the view are skipped and distant ones have fewer, larger leaves.
+In a visible browser window (749x852, scale factor 2) on the same Mac when it was quieter, the opening shot of both builds had a median of 8.4 to 8.6 ms between frames, with 95th percentiles of 41 to 75 ms. The change matters on a loaded or slow machine, not on a free one. It has not been measured on a phone. Forced frames, which wait for the GPU, had medians of 81 to 134 ms before and 60 to 82 ms after. The opening and board cameras now draw about 0.4 million triangles instead of 1.1 million: mangroves outside the view are skipped and distant ones have fewer, larger leaves.
 
 The picture is traded for speed. The game starts near one canvas pixel per CSS pixel, drops as low as 0.72 within about a second of slow frames, and sharpens again after they stay smooth. Sailing and the opening shot run on elapsed time, so a slow frame does not slow them down.
 
